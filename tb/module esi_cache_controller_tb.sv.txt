@@ -1,0 +1,812 @@
+module esi_cache_controller_tb;
+
+  wire clk;
+  wire resetn;
+  wire cpu_read_req;
+  wire cpu_write_req;
+  wire ext_read_miss;
+  wire ext_write_miss;
+  wire ext_invalidate_req;
+
+  wire [1:0] current_state;
+
+  wire state_i;
+  wire state_s;
+  wire state_e;
+
+  wire bus_read_req;
+  wire bus_write_req;
+  wire bus_invalidate_req;
+
+
+  // =========================================================
+  // DUT
+  // =========================================================
+
+  esi_cache_controller u_dut (
+    .clk(clk),
+    .resetn(resetn),
+    .cpu_read_req(cpu_read_req),
+    .cpu_write_req(cpu_write_req),
+    .ext_read_miss(ext_read_miss),
+    .ext_write_miss(ext_write_miss),
+    .ext_invalidate_req(ext_invalidate_req),
+    .current_state(current_state),
+    .state_i(state_i),
+    .state_s(state_s),
+    .state_e(state_e),
+    .bus_read_req(bus_read_req),
+    .bus_write_req(bus_write_req),
+    .bus_invalidate_req(bus_invalidate_req)
+  );
+
+
+  // =========================================================
+  // TESTBENCH REGISTERS
+  // =========================================================
+
+  reg clk_reg;
+  reg rst_n_reg;
+
+  reg cpu_read_req_reg;
+  reg cpu_write_req_reg;
+
+  reg ext_read_miss_reg;
+  reg ext_write_miss_reg;
+  reg ext_invalidate_req_reg;
+
+
+  assign clk = clk_reg;
+  assign resetn = rst_n_reg;
+
+  assign cpu_read_req = cpu_read_req_reg;
+  assign cpu_write_req = cpu_write_req_reg;
+
+  assign ext_read_miss = ext_read_miss_reg;
+  assign ext_write_miss = ext_write_miss_reg;
+  assign ext_invalidate_req = ext_invalidate_req_reg;
+
+
+  // =========================================================
+  // CLOCK
+  // =========================================================
+
+  localparam CLK_HALF_PERIOD = 5;
+
+  initial begin
+    clk_reg = 1'b0;
+  end
+
+  always #(CLK_HALF_PERIOD) clk_reg = ~clk_reg;
+
+
+  // =========================================================
+  // REFERENCE MODEL
+  // =========================================================
+
+  localparam [1:0] ST_I = 2'b00;
+  localparam [1:0] ST_S = 2'b01;
+  localparam [1:0] ST_E = 2'b10;
+
+  reg [1:0] ref_state;
+
+
+  // =========================================================
+  // EXPECTED RESULT CALCULATION
+  // =========================================================
+
+  task compute_expected;
+
+    input  [1:0] cur_state;
+
+    input        cpu_rd;
+    input        cpu_wr;
+
+    input        rd_miss;
+    input        wr_miss;
+    input        inv_req;
+
+    output [1:0] nxt_state;
+
+    output       exp_rd_pulse;
+    output       exp_wr_pulse;
+    output       exp_inv_pulse;
+
+    begin
+
+      nxt_state     = cur_state;
+
+      exp_rd_pulse  = 1'b0;
+      exp_wr_pulse  = 1'b0;
+      exp_inv_pulse = 1'b0;
+
+
+      case (cur_state)
+
+        ST_I: begin
+
+          if (wr_miss || inv_req) begin
+            nxt_state = ST_I;
+          end
+
+          else if (rd_miss) begin
+            nxt_state = ST_I;
+          end
+
+          else if (cpu_wr) begin
+            nxt_state    = ST_E;
+            exp_wr_pulse = 1'b1;
+          end
+
+          else if (cpu_rd) begin
+            nxt_state    = ST_S;
+            exp_rd_pulse = 1'b1;
+          end
+
+          else begin
+            nxt_state = ST_I;
+          end
+
+        end
+
+
+        ST_S: begin
+
+          if (wr_miss || inv_req) begin
+            nxt_state = ST_I;
+          end
+
+          else if (rd_miss) begin
+            nxt_state = ST_S;
+          end
+
+          else if (cpu_wr) begin
+            nxt_state     = ST_E;
+            exp_inv_pulse = 1'b1;
+          end
+
+          else begin
+            nxt_state = ST_S;
+          end
+
+        end
+
+
+        ST_E: begin
+
+          if (wr_miss || inv_req) begin
+            nxt_state = ST_I;
+          end
+
+          else if (rd_miss) begin
+            nxt_state = ST_S;
+          end
+
+          else begin
+            nxt_state = ST_E;
+          end
+
+        end
+
+
+        default: begin
+          nxt_state = ST_I;
+        end
+
+      endcase
+
+    end
+
+  endtask
+
+
+  // =========================================================
+  // PASS / FAIL COUNTERS
+  // =========================================================
+
+  integer pass_count;
+  integer fail_count;
+
+
+  // =========================================================
+  // RESULT CHECKER
+  // =========================================================
+
+  task check_result;
+
+    input [8*56-1:0] name;
+
+    input [1:0] exp_state;
+
+    input exp_rd_pulse;
+    input exp_wr_pulse;
+    input exp_inv_pulse;
+
+    reg exp_i;
+    reg exp_s;
+    reg exp_e;
+
+    reg ok;
+
+    begin
+
+      exp_i = (exp_state == ST_I);
+      exp_s = (exp_state == ST_S);
+      exp_e = (exp_state == ST_E);
+
+      ok = 1'b1;
+
+
+      if (current_state !== exp_state)
+        ok = 1'b0;
+
+      if (state_i !== exp_i)
+        ok = 1'b0;
+
+      if (state_s !== exp_s)
+        ok = 1'b0;
+
+      if (state_e !== exp_e)
+        ok = 1'b0;
+
+      if (bus_read_req !== exp_rd_pulse)
+        ok = 1'b0;
+
+      if (bus_write_req !== exp_wr_pulse)
+        ok = 1'b0;
+
+      if (bus_invalidate_req !== exp_inv_pulse)
+        ok = 1'b0;
+
+
+      if (ok) begin
+
+        pass_count = pass_count + 1;
+
+      end
+
+      else begin
+
+        fail_count = fail_count + 1;
+
+        $display(
+          "[FAIL] %0t %s : expected(state=%b i=%b s=%b e=%b rd=%b wr=%b inv=%b) actual(state=%b i=%b s=%b e=%b rd=%b wr=%b inv=%b)",
+          $time,
+          name,
+
+          exp_state,
+          exp_i,
+          exp_s,
+          exp_e,
+
+          exp_rd_pulse,
+          exp_wr_pulse,
+          exp_inv_pulse,
+
+          current_state,
+          state_i,
+          state_s,
+          state_e,
+
+          bus_read_req,
+          bus_write_req,
+          bus_invalidate_req
+        );
+
+      end
+
+    end
+
+  endtask
+
+
+  // =========================================================
+  // IDLE / PULSE DEASSERTION CHECK
+  // =========================================================
+
+  task check_idle;
+
+    input [8*56-1:0] name;
+
+    reg ok;
+
+    begin
+
+      ok = 1'b1;
+
+      if (current_state !== ref_state)
+        ok = 1'b0;
+
+      if (bus_read_req !== 1'b0)
+        ok = 1'b0;
+
+      if (bus_write_req !== 1'b0)
+        ok = 1'b0;
+
+      if (bus_invalidate_req !== 1'b0)
+        ok = 1'b0;
+
+
+      if (ok) begin
+
+        pass_count = pass_count + 1;
+
+      end
+
+      else begin
+
+        fail_count = fail_count + 1;
+
+        $display(
+          "[FAIL] %0t %s (idle/deassert check) : state=%b (expected hold %b) rd=%b wr=%b inv=%b (expected all 0)",
+          $time,
+          name,
+
+          current_state,
+          ref_state,
+
+          bus_read_req,
+          bus_write_req,
+          bus_invalidate_req
+        );
+
+      end
+
+    end
+
+  endtask
+
+
+  // =========================================================
+  // RUN ONE TEST CASE
+  // =========================================================
+
+  task run_case;
+
+    input [8*56-1:0] name;
+
+    input cpu_rd;
+    input cpu_wr;
+
+    input rd_miss;
+    input wr_miss;
+    input inv_req;
+
+    reg [1:0] nxt_state;
+
+    reg exp_rd_pulse;
+    reg exp_wr_pulse;
+    reg exp_inv_pulse;
+
+
+    begin
+
+      compute_expected(
+        ref_state,
+
+        cpu_rd,
+        cpu_wr,
+
+        rd_miss,
+        wr_miss,
+        inv_req,
+
+        nxt_state,
+
+        exp_rd_pulse,
+        exp_wr_pulse,
+        exp_inv_pulse
+      );
+
+
+      cpu_read_req_reg       = cpu_rd;
+      cpu_write_req_reg      = cpu_wr;
+
+      ext_read_miss_reg      = rd_miss;
+      ext_write_miss_reg     = wr_miss;
+      ext_invalidate_req_reg = inv_req;
+
+
+      @(posedge clk);
+      #1;
+
+
+      check_result(
+        name,
+        nxt_state,
+        exp_rd_pulse,
+        exp_wr_pulse,
+        exp_inv_pulse
+      );
+
+
+      ref_state = nxt_state;
+
+
+      cpu_read_req_reg       = 1'b0;
+      cpu_write_req_reg      = 1'b0;
+
+      ext_read_miss_reg      = 1'b0;
+      ext_write_miss_reg     = 1'b0;
+      ext_invalidate_req_reg = 1'b0;
+
+
+      @(posedge clk);
+      #1;
+
+
+      check_idle(name);
+
+    end
+
+  endtask
+
+
+  // =========================================================
+  // MAIN TEST SEQUENCE
+  // =========================================================
+
+  initial begin
+
+    rst_n_reg = 1'b0;
+
+    cpu_read_req_reg       = 1'b0;
+    cpu_write_req_reg      = 1'b0;
+
+    ext_read_miss_reg      = 1'b0;
+    ext_write_miss_reg     = 1'b0;
+    ext_invalidate_req_reg = 1'b0;
+
+    pass_count = 0;
+    fail_count = 0;
+
+    ref_state = ST_I;
+
+
+    // =======================================================
+    // RESET CHECKING
+    // =======================================================
+
+    @(posedge clk);
+    #1;
+
+    check_result(
+      "reset window edge 1",
+      ST_I,
+      1'b0,
+      1'b0,
+      1'b0
+    );
+
+
+    @(posedge clk);
+    #1;
+
+    check_result(
+      "reset window edge 2",
+      ST_I,
+      1'b0,
+      1'b0,
+      1'b0
+    );
+
+
+    @(posedge clk);
+    #1;
+
+    check_result(
+      "reset window edge 3",
+      ST_I,
+      1'b0,
+      1'b0,
+      1'b0
+    );
+
+
+    rst_n_reg = 1'b1;
+
+    ref_state = ST_I;
+
+
+    @(posedge clk);
+    #1;
+
+    check_result(
+      "post-reset settle",
+      ST_I,
+      1'b0,
+      1'b0,
+      1'b0
+    );
+
+
+    // =======================================================
+    // FUNCTIONAL TESTS
+    // =======================================================
+
+    run_case(
+      "I->S via cpu_read_req",
+      1'b1,
+      1'b0,
+      1'b0,
+      1'b0,
+      1'b0
+    );
+
+
+    run_case(
+      "S->I via ext_write_miss",
+      1'b0,
+      1'b0,
+      1'b0,
+      1'b1,
+      1'b0
+    );
+
+
+    run_case(
+      "I->E via cpu_write_req",
+      1'b0,
+      1'b1,
+      1'b0,
+      1'b0,
+      1'b0
+    );
+
+
+    run_case(
+      "E->S via ext_read_miss",
+      1'b0,
+      1'b0,
+      1'b1,
+      1'b0,
+      1'b0
+    );
+
+
+    run_case(
+      "S->S no-op via cpu_read_req",
+      1'b1,
+      1'b0,
+      1'b0,
+      1'b0,
+      1'b0
+    );
+
+
+    run_case(
+      "S->E via cpu_write_req (invalidate pulse)",
+      1'b0,
+      1'b1,
+      1'b0,
+      1'b0,
+      1'b0
+    );
+
+
+    run_case(
+      "E->E no-op via cpu_read_req",
+      1'b1,
+      1'b0,
+      1'b0,
+      1'b0,
+      1'b0
+    );
+
+
+    run_case(
+      "E->E no-op via cpu_write_req",
+      1'b0,
+      1'b1,
+      1'b0,
+      1'b0,
+      1'b0
+    );
+
+
+    run_case(
+      "setup: E->S via ext_read_miss (re-enter S)",
+      1'b0,
+      1'b0,
+      1'b1,
+      1'b0,
+      1'b0
+    );
+
+
+    run_case(
+      "S->I via ext_invalidate_req",
+      1'b0,
+      1'b0,
+      1'b0,
+      1'b0,
+      1'b1
+    );
+
+
+    run_case(
+      "setup: I->E via cpu_write_req (1)",
+      1'b0,
+      1'b1,
+      1'b0,
+      1'b0,
+      1'b0
+    );
+
+
+    run_case(
+      "E->I via ext_write_miss",
+      1'b0,
+      1'b0,
+      1'b0,
+      1'b1,
+      1'b0
+    );
+
+
+    run_case(
+      "setup: I->E via cpu_write_req (2)",
+      1'b0,
+      1'b1,
+      1'b0,
+      1'b0,
+      1'b0
+    );
+
+
+    run_case(
+      "E->I via ext_invalidate_req",
+      1'b0,
+      1'b0,
+      1'b0,
+      1'b0,
+      1'b1
+    );
+
+
+    // =======================================================
+    // SNOOP PRIORITY TESTS
+    // =======================================================
+
+    run_case(
+      "coincident I: cpu_read_req + ext_write_miss",
+      1'b1,
+      1'b0,
+      1'b0,
+      1'b1,
+      1'b0
+    );
+
+
+    run_case(
+      "setup: I->S via cpu_read_req",
+      1'b1,
+      1'b0,
+      1'b0,
+      1'b0,
+      1'b0
+    );
+
+
+    run_case(
+      "coincident S: cpu_write_req + ext_write_miss",
+      1'b0,
+      1'b1,
+      1'b0,
+      1'b1,
+      1'b0
+    );
+
+
+    run_case(
+      "setup: I->E via cpu_write_req (3)",
+      1'b0,
+      1'b1,
+      1'b0,
+      1'b0,
+      1'b0
+    );
+
+
+    run_case(
+      "coincident E: cpu_read_req + ext_write_miss",
+      1'b1,
+      1'b0,
+      1'b0,
+      1'b1,
+      1'b0
+    );
+
+
+    // =======================================================
+    // ADDITIONAL CORNER CASES
+    // =======================================================
+
+    run_case(
+      "I: ext_read_miss no-op",
+      1'b0,
+      1'b0,
+      1'b1,
+      1'b0,
+      1'b0
+    );
+
+
+    run_case(
+      "I: simultaneous cpu_read+cpu_write (write priority)",
+      1'b1,
+      1'b1,
+      1'b0,
+      1'b0,
+      1'b0
+    );
+
+
+    run_case(
+      "setup: I->S via cpu_read_req (for S coincidence)",
+      1'b1,
+      1'b0,
+      1'b0,
+      1'b0,
+      1'b0
+    );
+
+
+    run_case(
+      "S: simultaneous cpu_read+cpu_write (write priority)",
+      1'b1,
+      1'b1,
+      1'b0,
+      1'b0,
+      1'b0
+    );
+
+
+    run_case(
+      "setup: I->E via cpu_write_req (4)",
+      1'b0,
+      1'b1,
+      1'b0,
+      1'b0,
+      1'b0
+    );
+
+
+    run_case(
+      "E: simultaneous cpu_read+cpu_write (both no-op)",
+      1'b1,
+      1'b1,
+      1'b0,
+      1'b0,
+      1'b0
+    );
+
+
+    // =======================================================
+    // FINAL SUMMARY
+    // =======================================================
+
+    $display("==========================================================");
+
+    $display(
+      "TEST SUMMARY: %0d passed, %0d failed",
+      pass_count,
+      fail_count
+    );
+
+
+    if (fail_count == 0) begin
+      $display("TEST PASSED");
+    end
+    else begin
+      $display("TEST FAILED");
+    end
+
+
+    $display("==========================================================");
+
+    $finish;
+
+  end
+
+endmodule
